@@ -80,7 +80,11 @@ enum MissionControlRowResolution {
       else { continue }  // this screen doesn't resolve to any known display in the topology
 
       for (n, axRect) in row {
-        guard let space = spacesByIndex[n - 1] else { continue }  // Desktop N -> userIndex N-1
+        // Desktop N -> stripIndex N-1 (issue #65): Mission Control numbers buttons structurally,
+        // by position in the Spaces Bar, counting fullscreen Spaces' tiles just like user Spaces'
+        // — the same coordinate `ResolvedSpace.stripIndex` tracks, not `userIndex`, which skips
+        // them. See `MissionControlOverlayGeometry.spacesByDisplayAndIndex`'s doc comment.
+        guard let space = spacesByIndex[n - 1] else { continue }
         guard space.isCustomNamed else { continue }  // only show names the user actually set
         results.append(ResolvedLabel(space: space, axRect: axRect, screenFrame: screenFrame))
       }

@@ -236,4 +236,41 @@ final class MissionControlOverlayGeometryTests: XCTestCase {
   func testSpacesByDisplayAndIndexOnEmptyInputIsEmpty() {
     XCTAssertTrue(MissionControlOverlayGeometry.spacesByDisplayAndIndex([]).isEmpty)
   }
+
+  /// Issue #65: Mission Control numbers its Spaces Bar buttons structurally, one per strip
+  /// position, fullscreen Spaces included — the same coordinate `ResolvedSpace.stripIndex` tracks.
+  /// `[Desktop 1, fullscreen, Desktop 2]` puts "Desktop 2" at Mission Control's structural button
+  /// 3 (`stripIndex` 2) even though it's still `userIndex` 1 (fullscreen tiles aren't numbered).
+  /// Keying this lookup by `userIndex` would resolve structural button 3 to nothing (`userIndex`
+  /// only reaches 1) while structural button 2 — the fullscreen tile itself — would wrongly
+  /// resolve to "Desktop 2" (`userIndex` 1), mislabeling every button after the first fullscreen
+  /// Space on a display.
+  func testSpacesByDisplayAndIndexIsKeyedByStripIndexNotUserIndexAcrossAFullscreenSpace() {
+    func space(_ managed: Int, uuid: String, isFullscreen: Bool = false) -> RawSpace {
+      RawSpace(managedID: managed, id64: managed, uuid: uuid, isFullscreen: isFullscreen)
+    }
+    let display = RawDisplay(
+      displayID: "only", currentManagedID: 1,
+      spaces: [
+        space(1, uuid: "X0"),
+        space(2, uuid: "FS", isFullscreen: true),
+        space(3, uuid: "X1"),
+      ])
+    let allSpaces = Reconciler.resolve(displays: [display], store: SpaceStore(fileURL: nil))
+      .flatMap(\.spaces)
+    // Sanity: the fullscreen Space is dropped from `spaces`, so `userIndex` is `[0, 1]` while the
+    // survivors' `stripIndex` is `[0, 2]` — see `ReconcilerTests` for the same shape.
+    XCTAssertEqual(allSpaces.map(\.userIndex), [0, 1])
+    XCTAssertEqual(allSpaces.map(\.stripIndex), [0, 2])
+
+    let byDisplayAndIndex = MissionControlOverlayGeometry.spacesByDisplayAndIndex(allSpaces)
+
+    // Structural button 1 (index 0) -> "Desktop 1".
+    XCTAssertEqual(byDisplayAndIndex["only"]?[0]?.identity.uuid, "X0")
+    // Structural button 2 (index 1) -> the fullscreen tile itself, which has no `ResolvedSpace` —
+    // must miss, never fall through to "Desktop 2".
+    XCTAssertNil(byDisplayAndIndex["only"]?[1])
+    // Structural button 3 (index 2) -> "Desktop 2", not `userIndex` 2 (which doesn't exist).
+    XCTAssertEqual(byDisplayAndIndex["only"]?[2]?.identity.uuid, "X1")
+  }
 }
