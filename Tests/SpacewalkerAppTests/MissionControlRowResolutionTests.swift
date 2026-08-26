@@ -133,6 +133,45 @@ final class MissionControlRowResolutionTests: XCTestCase {
     XCTAssertTrue(labels.isEmpty, "no Space had a custom name, so nothing should be drawn")
   }
 
+  /// Issue #65: a fullscreen Space still gets its own button in Mission Control's Spaces Bar — it
+  /// draws one thumbnail per strip position, not one per nameable Space — so the row's structural
+  /// button numbers run ahead of `userIndex` from the first fullscreen Space on. `[Desktop 1,
+  /// fullscreen, Desktop 2]` puts "Desktop 2" at structural button 3, not 2; resolving against
+  /// `userIndex` (as this used to) would either drop it (`userIndex` tops out at 1) or, worse,
+  /// mislabel the fullscreen tile's own button as "Desktop 2".
+  func testResolveMapsStructuralButtonNumberAcrossAFullscreenSpaceByStripIndex() {
+    let visible = [rawSpace(1, uuid: "X0"), rawSpace(3, uuid: "X1")]
+    let fullscreen = RawSpace(managedID: 2, id64: 2, uuid: "FS", isFullscreen: true)
+    let display = RawDisplay(
+      displayID: "only", currentManagedID: 1, spaces: [visible[0], fullscreen, visible[1]])
+    let allSpaces = Reconciler.resolve(displays: [display], store: namedStore(for: visible))
+      .flatMap(\.spaces)
+    XCTAssertEqual(allSpaces.map(\.stripIndex), [0, 2], "sanity: the fixture reproduces the shape")
+
+    let singleScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    // Three structural buttons: Desktop 1, the fullscreen tile, Desktop 2.
+    let row: [(n: Int, rect: CGRect)] = [
+      (1, CGRect(x: 0, y: 10, width: 40, height: 20)),
+      (2, CGRect(x: 50, y: 10, width: 40, height: 20)),
+      (3, CGRect(x: 100, y: 10, width: 40, height: 20)),
+    ]
+
+    let labels = MissionControlRowResolution.resolve(
+      rows: [row], allSpaces: allSpaces, anchorScreenHeight: singleScreen.height,
+      screenFrames: [singleScreen], displayIDCandidates: { _ in ["only"] })
+
+    XCTAssertEqual(labels.count, 2, "the fullscreen tile's own button must not get a label")
+    XCTAssertEqual(
+      labels.first(where: { $0.axRect.origin.x == 0 })?.space.identity.uuid, "X0",
+      "structural button 1 -> Desktop 1")
+    XCTAssertEqual(
+      labels.first(where: { $0.axRect.origin.x == 100 })?.space.identity.uuid, "X1",
+      "structural button 3 -> Desktop 2, not userIndex 2 (which doesn't exist)")
+    XCTAssertNil(
+      labels.first(where: { $0.axRect.origin.x == 50 }),
+      "structural button 2 is the fullscreen tile itself and must not resolve to Desktop 2")
+  }
+
   /// No screens at all — must return `[]`, not trap, mirroring
   /// `MissionControlOverlayGeometry.screenFrame(containing:among:)`'s own "empty screens" case.
   func testResolveIsEmptyWhenThereAreNoScreens() {

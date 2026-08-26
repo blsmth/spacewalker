@@ -87,21 +87,35 @@ enum MissionControlOverlayGeometry {
       width: rect.width, height: rect.height)
   }
 
-  /// Buckets `allSpaces` first by `displayID`, then by `userIndex` within that display (issue
+  /// Buckets `allSpaces` first by `displayID`, then by `stripIndex` within that display (issue
   /// #64) — the lookup `render(_:)` uses to turn a Mission Control row's (displayID, structural
   /// index) into the `ResolvedSpace` it names. `Dictionary(grouping:)` and
   /// `Dictionary(_:uniquingKeysWith:)` never trap, unlike the single flattened
   /// `Dictionary(uniqueKeysWithValues: allSpaces.map { ($0.userIndex, $0) })` this replaces, which
   /// crashed the instant two displays' `userIndex`es collided — which is *always*, the moment
-  /// there's more than one display: `Reconciler.resolve` restarts `userIndex` at 0 per display
-  /// (see its doc comment), so `[0, 1, 0, 1]` for two 2-Space displays is normal, not corrupt
-  /// data. Pure and free of any live AX/NSScreen call, so a synthetic multi-display fixture can
+  /// there's more than one display: `Reconciler.resolve` restarts both `userIndex` and
+  /// `stripIndex` at 0 per display (see its doc comment), so `[0, 1, 0, 1]` for two 2-Space
+  /// displays is normal, not corrupt data.
+  ///
+  /// Keyed by `stripIndex`, not `userIndex` (issue #65): Mission Control's Spaces Bar draws one
+  /// thumbnail button per Space in the WindowServer's strip order, fullscreen Spaces included — it
+  /// does not skip them the way `Reconciler.resolve` skips them when assigning `userIndex` (see
+  /// `ResolvedSpace.stripIndex`'s doc comment, and `SwitchPlanner`, which hit the identical
+  /// structural-index-vs-`userIndex` mismatch for ⌃←/→ hopping). Keying this lookup by `userIndex`
+  /// instead would silently misattribute every button *after* a display's first fullscreen Space —
+  /// each such button's structural position runs one or more ahead of the nameable Space that
+  /// should occupy it, since a fullscreen tile consumes a strip position without consuming a
+  /// `userIndex`. Lookups naturally miss (not misattribute) any structural position that lands on
+  /// a fullscreen tile itself, since fullscreen Spaces have no `ResolvedSpace`/`stripIndex` entry
+  /// here at all — exactly the desired behavior, since there's nothing nameable to draw there.
+  ///
+  /// Pure and free of any live AX/NSScreen call, so a synthetic multi-display fixture can
   /// exercise the exact shape that used to crash — see `MissionControlOverlayGeometryTests`.
   static func spacesByDisplayAndIndex(
     _ allSpaces: [ResolvedSpace]
   ) -> [String: [Int: ResolvedSpace]] {
     Dictionary(grouping: allSpaces, by: \.displayID).mapValues { spaces in
-      Dictionary(spaces.map { ($0.userIndex, $0) }, uniquingKeysWith: { first, _ in first })
+      Dictionary(spaces.map { ($0.stripIndex, $0) }, uniquingKeysWith: { first, _ in first })
     }
   }
 }
